@@ -1,0 +1,242 @@
+{
+	"info": {
+		"_postman_id": "c1f7b8a2-9e23-4c91-9a74-d2b5e28a9b17",
+		"name": "CourseHub API - Semana 9 (Sesiones 17 y 18)",
+		"description": "Colección completa para la Semana 9: Emisión de JWT, autenticación con Passport, protección de perfil /auth/me y rutas de negocio.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. Registro de Práctica (201 Created)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"email\": \"estudiante.jwt@uleam.edu.ec\",\n  \"password\": \"PasswordSeguro123\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/auth/register",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"auth",
+						"register"
+					]
+				},
+				"description": "Registra una cuenta de práctica o reutiliza una existente. Retorna 201 Created sin exponer hash."
+			}
+		},
+		{
+			"name": "2. Login Exitoso con Token JWT (200 OK)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"if (pm.response.code === 200) {",
+							"    const jsonData = pm.response.json();",
+							"    if (jsonData.accessToken) {",
+							"        pm.collectionVariables.set('accessToken', jsonData.accessToken);",
+							"    }",
+							"}"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"email\": \"estudiante.jwt@uleam.edu.ec\",\n  \"password\": \"PasswordSeguro123\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/auth/login",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"auth",
+						"login"
+					]
+				},
+				"description": "Inicia sesión con credenciales válidas. Devuelve { accessToken, user }. El test guarda automáticamente 'accessToken'."
+			}
+		},
+		{
+			"name": "3. Perfil Autenticado GET /auth/me (200 OK)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{accessToken}}"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/auth/me",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"auth",
+						"me"
+					]
+				},
+				"description": "Consulta el perfil con encabezado 'Authorization: Bearer <token>'. Debe responder 200 OK con { id, email }."
+			}
+		},
+		{
+			"name": "4. GET /auth/me sin encabezado (401 Unauthorized)",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/auth/me",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"auth",
+						"me"
+					]
+				},
+				"description": "Petición a ruta protegida sin enviar token. Debe responder 401 Unauthorized."
+			}
+		},
+		{
+			"name": "5. GET /auth/me con Token Alterado (401 Unauthorized)",
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.token_alterado_firma_invalida.xyz"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}/auth/me",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"auth",
+						"me"
+					]
+				},
+				"description": "Token con firma o payload adulterado. Debe responder 401 Unauthorized."
+			}
+		},
+		{
+			"name": "6. Ruta de Negocio POST /courses sin token (401 Unauthorized)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"title\": \"Curso de NestJS Avanzado\",\n  \"description\": \"Arquitectura segura con JWT\",\n  \"level\": \"intermediate\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/courses",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"courses"
+					]
+				},
+				"description": "Intento de crear un curso sin autenticación. Debe responder 401 Unauthorized y no modificar la base de datos."
+			}
+		},
+		{
+			"name": "7. Ruta de Negocio POST /courses con token válido (201 Created)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{accessToken}}"
+					},
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"title\": \"Curso de NestJS Avanzado\",\n  \"description\": \"Arquitectura segura con JWT\",\n  \"level\": \"intermediate\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/courses",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"courses"
+					]
+				},
+				"description": "Creación de curso con token Bearer válido. Debe responder 201 Created y aplicar reglas de negocio."
+			}
+		},
+		{
+			"name": "8. Ruta de Negocio POST /courses con token válido pero DTO inválido (400 Bad Request)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Authorization",
+						"value": "Bearer {{accessToken}}"
+					},
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"title\": \"\",\n  \"level\": \"invalido\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/courses",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"courses"
+					]
+				},
+				"description": "Token válido pero cuerpo no cumple el DTO. Debe responder 400 Bad Request, demostrando que validación y autenticación son capas independientes."
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:3000",
+			"type": "string"
+		},
+		{
+			"key": "accessToken",
+			"value": "",
+			"type": "string"
+		}
+	]
+}

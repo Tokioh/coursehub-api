@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { AuthService } from './auth.service.js';
 import { UsersService } from '../users/users.service.js';
 import bcrypt from 'bcrypt';
@@ -10,11 +11,17 @@ describe('AuthService', () => {
     create: ReturnType<typeof vi.fn>;
     findByEmailWithPassword: ReturnType<typeof vi.fn>;
   };
+  let jwtService: {
+    signAsync: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(async () => {
     usersService = {
       create: vi.fn(),
       findByEmailWithPassword: vi.fn(),
+    };
+    jwtService = {
+      signAsync: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -23,6 +30,10 @@ describe('AuthService', () => {
         {
           provide: UsersService,
           useValue: usersService,
+        },
+        {
+          provide: JwtService,
+          useValue: jwtService,
         },
       ],
     }).compile();
@@ -55,7 +66,7 @@ describe('AuthService', () => {
   });
 
   describe('login', () => {
-    it('should login successfully and return safe user data without hash', async () => {
+    it('should login successfully, sign payload and return accessToken with user data', async () => {
       const loginDto = {
         email: 'test@example.com',
         password: 'password123',
@@ -69,17 +80,26 @@ describe('AuthService', () => {
       };
 
       usersService.findByEmailWithPassword.mockResolvedValue(user);
+      jwtService.signAsync.mockResolvedValue('signed-access-token');
 
       const result = await service.login(loginDto);
-      expect(result).toEqual({
-        id: user.id,
+
+      expect(jwtService.signAsync).toHaveBeenCalledWith({
+        sub: user.id,
         email: user.email,
-        createdAt: user.createdAt,
       });
-      expect(result).not.toHaveProperty('passwordHash');
+      expect(result).toEqual({
+        accessToken: 'signed-access-token',
+        user: {
+          id: user.id,
+          email: user.email,
+          createdAt: user.createdAt,
+        },
+      });
+      expect(result.user).not.toHaveProperty('passwordHash');
     });
 
-    it('should throw 401 Unauthorized with generic message when user does not exist', async () => {
+    it('should throw 401 Unauthorized with generic message when user does not exist and not sign token', async () => {
       usersService.findByEmailWithPassword.mockResolvedValue(null);
 
       await expect(
@@ -87,9 +107,10 @@ describe('AuthService', () => {
       ).rejects.toThrow(
         new UnauthorizedException('Credenciales inválidas'),
       );
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
     });
 
-    it('should throw 401 Unauthorized with generic message when password does not match', async () => {
+    it('should throw 401 Unauthorized with generic message when password does not match and not sign token', async () => {
       const passwordHash = await bcrypt.hash('correctPassword', 10);
       usersService.findByEmailWithPassword.mockResolvedValue({
         id: 1,
@@ -103,6 +124,7 @@ describe('AuthService', () => {
       ).rejects.toThrow(
         new UnauthorizedException('Credenciales inválidas'),
       );
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
     });
   });
 });

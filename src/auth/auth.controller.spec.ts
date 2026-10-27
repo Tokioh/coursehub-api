@@ -44,11 +44,22 @@ describe('AuthController', () => {
 
   it('should call authService.login', async () => {
     const loginDto = { email: 'user@example.com', password: 'password123' };
-    const expected = { id: 1, email: 'user@example.com', createdAt: new Date() };
+    const expected = {
+      accessToken: 'jwt-access-token',
+      user: { id: 1, email: 'user@example.com', createdAt: new Date() },
+    };
     authService.login.mockResolvedValue(expected);
 
     const result = await controller.login(loginDto);
     expect(authService.login).toHaveBeenCalledWith(loginDto);
     expect(result).toBe(expected);
+  });
+
+  it('should return authenticated user from request in me()', () => {
+    const mockUser = { id: 1, email: 'user@example.com' };
+    const mockRequest = { user: mockUser } as any;
+
+    const result = controller.me(mockRequest);
+    expect(result).toEqual(mockUser);
   });
 });

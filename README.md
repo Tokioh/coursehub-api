@@ -88,6 +88,8 @@ DB_PORT=5432
 DB_NAME=coursehub
 DB_USER=postgres
 DB_PASSWORD=replace-with-your-local-password
+JWT_SECRET=replace-with-a-long-random-local-secret
+JWT_EXPIRES_IN=15m
 ```
 
 ---
@@ -289,13 +291,30 @@ curl -i -X POST http://localhost:3000/auth/register \
 ```
 *Respuesta esperada:* `409 Conflict` (correo ya registrado debido a la normalización a minúsculas).
 
-#### 3. Login Correcto (200 OK)
+#### 3. Login Correcto (200 OK con Token JWT)
 ```bash
 curl -i -X POST http://localhost:3000/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email": "estudiante@uleam.edu.ec", "password": "PasswordSeguro123"}'
 ```
-*Respuesta esperada:* `200 OK` con los datos seguros del usuario autenticado vía `bcrypt.compare`.
+*Respuesta esperada:* `200 OK` con `accessToken` firmado y datos seguros del usuario autenticado:
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOjEsImVtYWlsIjoiZXN0dWRpYW50ZUB1bGVhbS5lZHUuZWMiLCJpYXQiOjE3Mjk5MDAwMDAsImV4cCI6MTcyOTkwMDkwMH0...",
+  "user": {
+    "id": 1,
+    "email": "estudiante@uleam.edu.ec",
+    "createdAt": "2026-10-20T19:35:00.000Z"
+  }
+}
+```
+
+> [!WARNING]
+> **Seguridad de Tokens y Secretos:**
+> - El `accessToken` es una credencial temporal (expiración configurada por defecto a `15m`).
+> - **Nunca compartas ni versiones tokens reales ni el valor de `JWT_SECRET`**.
+> - Un JWT está **firmado, no cifrado**: el payload (`sub`, `email`, `iat`, `exp`) es legible al decodificar Base64, por lo que nunca debe contener contraseñas, hashes ni información sensible.
+
 
 #### 4. Login con Contraseña Incorrecta (401 Unauthorized)
 ```bash
@@ -320,4 +339,75 @@ curl -i -X POST http://localhost:3000/auth/register \
   -d '{"email": "no-es-correo", "password": "123"}'
 ```
 *Respuesta esperada:* `400 Bad Request` validado antes de interactuar con la base de datos.
+
+---
+
+## 🧪 Demostración Requerida (Semana 9 · Sesiones 17 y 18: Tokens JWT y Protección de Rutas)
+
+Colección oficial de Postman para esta etapa:  
+[`postman/CourseHub_API_Semana_9.postman_collection.json`](file:///c:/Users/kevin/OneDrive/Escritorio/Uleam/5to%20semestre/Aplicaciones%20para%20el%20Servidor%20Web%202026-2/coursehub-api/postman/CourseHub_API_Semana_9.postman_collection.json)
+
+### Pasos de la Demostración:
+
+1. **Variables de Entorno sin Secretos Expuestos:**
+   - En [.env.example](file:///c:/Users/kevin/OneDrive/Escritorio/Uleam/5to%20semestre/Aplicaciones%20para%20el%20Servidor%20Web%202026-2/coursehub-api/.env.example) se señalan `JWT_SECRET` y `JWT_EXPIRES_IN=15m`. El secreto real solo reside en `.env` local y tiene mínimo 32 caracteres.
+
+2. **Registro de Cuenta de Práctica:**
+```bash
+curl -i -X POST http://localhost:3000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "estudiante.jwt@uleam.edu.ec", "password": "PasswordSeguro123"}'
+```
+*Respuesta esperada:* `201 Created` sin exponer `passwordHash`.
+
+3. **Login y Explicación del Payload:**
+```bash
+curl -i -X POST http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "estudiante.jwt@uleam.edu.ec", "password": "PasswordSeguro123"}'
+```
+*Respuesta esperada:* `200 OK` con `{ "accessToken": "...", "user": { "id": 1, "email": "estudiante.jwt@uleam.edu.ec", "createdAt": "..." } }`.  
+*Estructura del Payload decodificado:* `{ "sub": 1, "email": "estudiante.jwt@uleam.edu.ec", "iat": 1729900000, "exp": 1729900900 }`. Contiene únicamente identidad mínima y marcas de tiempo; **no contiene secretos ni hash**.
+
+4. **Consultar `GET /auth/me` con encabezado Bearer:**
+```bash
+curl -i http://localhost:3000/auth/me \
+  -H "Authorization: Bearer <TU_ACCESS_TOKEN>"
+```
+*Respuesta esperada:* `200 OK` con `{ "id": 1, "email": "estudiante.jwt@uleam.edu.ec" }`.
+
+5. **Consultar `GET /auth/me` sin token y con token alterado:**
+```bash
+# 5A: Sin encabezado Authorization
+curl -i http://localhost:3000/auth/me
+
+# 5B: Con token alterado / corrupto
+curl -i http://localhost:3000/auth/me \
+  -H "Authorization: Bearer token_falso_alterado.123"
+```
+*Respuesta esperada en ambos:* `401 Unauthorized`.
+
+6. **Invocar Ruta de Negocio Protegida (`POST /courses`) sin Token:**
+```bash
+curl -i -X POST http://localhost:3000/courses \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Curso Seguro", "level": "beginner"}'
+```
+*Respuesta esperada:* `401 Unauthorized` (el recurso no se crea y la base de datos no se altera).
+
+7. **Invocar Ruta de Negocio Protegida con Token Válido:**
+```bash
+# 7A: Token válido y DTO correcto -> 201 Created
+curl -i -X POST http://localhost:3000/courses \
+  -H "Authorization: Bearer <TU_ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Curso Seguro", "level": "beginner"}'
+
+# 7B: Token válido pero DTO incorrecto -> 400 Bad Request
+curl -i -X POST http://localhost:3000/courses \
+  -H "Authorization: Bearer <TU_ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "", "level": "invalido"}'
+```
+*Demostración:* La autenticación (`JwtAuthGuard`) y la validación de negocio (`ValidationPipe`) actúan como capas independientes.
 
