@@ -1,13 +1,19 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import bcrypt from 'bcrypt';
 import { User } from './entities/user.entity.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
+import { UserRole } from './enums/user-role.enum.js';
 
 export interface UserResponse {
   id: number;
   email: string;
+  role: UserRole;
   createdAt: Date;
 }
 
@@ -38,6 +44,7 @@ export class UsersService {
       const user = this.usersRepository.create({
         email: normalizedEmail,
         passwordHash,
+        role: UserRole.STUDENT,
       });
 
       const savedUser = await this.usersRepository.save(user);
@@ -45,6 +52,7 @@ export class UsersService {
       return {
         id: savedUser.id,
         email: savedUser.email,
+        role: savedUser.role,
         createdAt: savedUser.createdAt,
       };
     } catch (error: any) {
@@ -55,6 +63,36 @@ export class UsersService {
       }
       throw error;
     }
+  }
+
+  async findAll(): Promise<UserResponse[]> {
+    const users = await this.usersRepository.find({
+      order: { id: 'ASC' },
+    });
+
+    return users.map((user) => ({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+    }));
+  }
+
+  async updateRole(id: number, role: UserRole): Promise<UserResponse> {
+    const user = await this.usersRepository.findOne({ where: { id } });
+    if (!user) {
+      throw new NotFoundException(`Usuario con id ${id} no encontrado`);
+    }
+
+    user.role = role;
+    const savedUser = await this.usersRepository.save(user);
+
+    return {
+      id: savedUser.id,
+      email: savedUser.email,
+      role: savedUser.role,
+      createdAt: savedUser.createdAt,
+    };
   }
 
   async findByEmail(email: string): Promise<User | null> {

@@ -38,6 +38,7 @@ export class AuthService {
     return {
       id: user.id,
       email: user.email,
+      role: user.role,
       createdAt: user.createdAt,
     };
   }
@@ -47,7 +48,11 @@ export class AuthService {
       loginDto.email,
       loginDto.password,
     );
-    const payload: JwtPayload = { sub: user.id, email: user.email };
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+    };
 
     return {
       accessToken: await this.jwtService.signAsync(payload),

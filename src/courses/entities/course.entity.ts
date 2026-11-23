@@ -18,6 +18,9 @@ export class Course {
   @Column()
   level: string;
 
+  @Column({ name: 'created_by_user_id', type: 'int', nullable: true })
+  createdByUserId: number | null;
+
   @OneToMany('Enrollment', (enrollment: Enrollment) => enrollment.course)
   enrollments?: Relation<Enrollment>[];
 }

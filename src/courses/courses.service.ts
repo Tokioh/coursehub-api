@@ -2,9 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateCourseDto } from './dto/create-course.dto.js';
-import { UpdateCourseDto } from './dto/update-course.dto.js';
 import { Course } from './entities/course.entity.js';
-
 import { CoursesQueryDto } from './dto/courses-query.dto.js';
 import { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
 
@@ -47,14 +45,11 @@ export class CoursesService {
     return course;
   }
 
-  create(dto: CreateCourseDto) {
-    const course = this.coursesRepository.create(dto);
-    return this.coursesRepository.save(course);
-  }
-
-  async update(id: number | string, dto: UpdateCourseDto) {
-    const course = await this.findOne(id);
-    Object.assign(course, dto);
+  create(dto: CreateCourseDto, createdByUserId?: number) {
+    const course = this.coursesRepository.create({
+      ...dto,
+      createdByUserId: createdByUserId ?? null,
+    });
     return this.coursesRepository.save(course);
   }
 

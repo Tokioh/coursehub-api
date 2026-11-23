@@ -3,6 +3,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { AuthService } from './auth.service.js';
 import { UsersService } from '../users/users.service.js';
+import { UserRole } from '../users/enums/user-role.enum.js';
 import bcrypt from 'bcrypt';
 
 describe('AuthService', () => {
@@ -54,6 +55,7 @@ describe('AuthService', () => {
       const expectedResponse = {
         id: 1,
         email: 'test@example.com',
+        role: UserRole.STUDENT,
         createdAt: new Date(),
       };
 
@@ -75,6 +77,7 @@ describe('AuthService', () => {
       const user = {
         id: 1,
         email: 'test@example.com',
+        role: UserRole.STUDENT,
         passwordHash,
         createdAt: new Date(),
       };
@@ -87,12 +90,14 @@ describe('AuthService', () => {
       expect(jwtService.signAsync).toHaveBeenCalledWith({
         sub: user.id,
         email: user.email,
+        role: user.role,
       });
       expect(result).toEqual({
         accessToken: 'signed-access-token',
         user: {
           id: user.id,
           email: user.email,
+          role: user.role,
           createdAt: user.createdAt,
         },
       });

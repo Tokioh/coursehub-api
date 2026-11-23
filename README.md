@@ -90,6 +90,7 @@ DB_USER=postgres
 DB_PASSWORD=replace-with-your-local-password
 JWT_SECRET=replace-with-a-long-random-local-secret
 JWT_EXPIRES_IN=15m
+CORS_ORIGINS=http://localhost:5173
 ```
 
 ---
@@ -410,4 +411,111 @@ curl -i -X POST http://localhost:3000/courses \
   -d '{"title": "", "level": "invalido"}'
 ```
 *Demostración:* La autenticación (`JwtAuthGuard`) y la validación de negocio (`ValidationPipe`) actúan como capas independientes.
+
+---
+
+## 🔐 Autorización y Defensa en Profundidad (Semana 10 · Avance de Etapa 3)
+
+### 1. Roles y Política de Acceso
+La entidad `User` incorpora un rol controlado (`UserRole`: `student`, `teacher`, `admin`) con valor por defecto **`student`** (menor privilegio). El registro público (`POST /auth/register`) ignora cualquier rol externo y siempre asigna `student`.
+
+| Ruta | Autenticación | Roles permitidos | Regla adicional |
+| :--- | :---: | :--- | :--- |
+| `POST /auth/register` | Pública | Todos | Crea cuenta con rol `student` |
+| `POST /auth/login` | Pública | Todos | Rate limit: **5 intentos / minuto** (`429 Too Many Requests`) |
+| `GET /auth/me` | JWT | Cualquier usuario autenticado | Devuelve `{ id, email, role }` |
+| `POST /courses` | JWT | `teacher`, `admin` | Registra `createdByUserId` del actor |
+| `PATCH /courses/:id` | JWT | `teacher`, `admin` | **Propiedad:** `teacher` solo modifica sus propios cursos; `admin` cualquiera (`403` en caso contrario) |
+| `DELETE /courses/:id` | JWT | `admin` | Ruta exclusiva de administración (`403` para otros roles) |
+| `GET /users` | JWT | `admin` | Ruta exclusiva de administración |
+| `PATCH /users/:id/role` | JWT | `admin` | Permite promover/cambiar roles de cuentas |
+
+### 2. Controles de Seguridad para API Pública
+- **CORS restringido por entorno:** configurado en `main.ts` a partir de la variable `CORS_ORIGINS` (lista separada por comas, por defecto `http://localhost:5173`). No usa comodín `*`.
+- **Rate Limiting (`@nestjs/throttler`):** límite global de 20 solicitudes/minuto y límite estricto en `POST /auth/login` de **5 intentos por minuto**, respondiendo `429 Too Many Requests` sin filtrar información de credenciales.
+- **Requisito de HTTPS/TLS en producción:** **En producción esta API debe desplegarse obligatoriamente detrás de HTTPS/TLS** (proxy inverso, balanceador de carga o plataforma con terminación TLS) para evitar la interceptación de tokens Bearer y credenciales en tránsito. Todos los secretos (`JWT_SECRET`, credenciales de base de datos) deben residir únicamente en variables de entorno y nunca en el repositorio.
+
+### 3. Casos de Demostración en `PATCH /courses/:id`
+1. **Sin token** → `401 Unauthorized` (`JwtAuthGuard`).
+2. **Token de `student`** → `403 Forbidden` (`RolesGuard`).
+3. **Token de `teacher` ajeno** → `403 Forbidden` (regla de propiedad `createdByUserId`).
+4. **Token de `teacher` propietario** → `200 OK`.
+5. **Token de `admin`** → `200 OK`.
+
+---
+
+## 🏛️ Arquitectura Mantenible y Componentes Transversales (Semana 11 · Avance de Etapa 3)
+
+### 1. Componentes Transversales (aplicados una sola vez)
+- **Middleware de registro seguro (`src/common/middleware/request-logger.middleware.ts`):** registrado globalmente en `AppModule` (`forRoutes('*')`). Registra únicamente `method`, `path`, `status` y `durationMs` al finalizar la respuesta, sin exponer encabezados `Authorization`, tokens ni cuerpos sensibles.
+- **Filter global de errores (`src/common/filters/http-error.filter.ts`):** registrado en `main.ts` con `app.useGlobalFilters(new HttpErrorFilter())`. Responde siempre con `{ statusCode, path, timestamp, message }` y en errores inesperados (`500`) oculta trazas y consultas internas.
+
+### 2. Separación por Capas en `courses` (`PATCH /courses/:id`)
+- **HTTP:** `src/courses/courses.controller.ts` (recibe parámetros con `ParseIntPipe`, valida `UpdateCourseDto`, aplica `JwtAuthGuard` y `RolesGuard` y delega al caso de uso).
+- **Regla de negocio + propiedad:** `src/courses/use-cases/update-course.use-case.ts` (verifica existencia y propiedad del curso sin conocer rutas ni TypeORM).
+- **Puerto (contrato pequeño):** `src/courses/ports/course.repository.ts` (`COURSE_REPOSITORY`, interfaz `CourseRepository` con `findById` y `save`).
+- **Persistencia (adaptador TypeORM):** `src/courses/adapters/typeorm-course.repository.ts`, vinculado en `CoursesModule` mediante `{ provide: COURSE_REPOSITORY, useClass: TypeOrmCourseRepository }`.
+
+---
+
+## ✅ Pruebas Unitarias que Protegen Reglas (Semana 12 · Avance de Etapa 4)
+
+### Comandos de Ejecución
+```bash
+# Ejecutar toda la suite de pruebas unitarias (sin PostgreSQL ni HTTP)
+npm test
+
+# Ejecutar pruebas con reporte de cobertura de líneas y ramas
+npm run test:cov
+```
+
+### Alcance Cubierto (Arrange · Act · Assert)
+- **Caso de uso con repositorio simulado (`src/courses/use-cases/update-course.use-case.spec.ts`):**
+  - Actualización exitosa por docente propietario (`200`) y por administrador (`admin`).
+  - Rechazo con `NotFoundException` (`404`) cuando el curso no existe (verificando que no se llama a `save`).
+  - Rechazo con `ForbiddenException` (`403`) cuando otro docente o un curso sin propietario intenta modificarse sin permiso (verificando que no se llama a `save`).
+- **Controlador con caso de uso simulado (`src/courses/courses.controller.spec.ts`):**
+  - Verifica delegación exacta de `id`, `UpdateCourseDto` e identidad autenticada (`request.user`) hacia `UpdateCourseUseCase`.
+  - Confirma que los errores (`ForbiddenException`, `NotFoundException`) se propagan sin convertirse en falsos `200`.
+- **Reglas de integridad y componentes transversales:**
+  - `src/enrollments/enrollments.service.spec.ts`: estudiante inactivo (`400`), matrícula duplicada (`409`) y recurso inexistente (`404`).
+  - `src/auth/guards/roles.guard.spec.ts`, `src/common/filters/http-error.filter.spec.ts` y `src/common/middleware/request-logger.middleware.spec.ts`.
+
+---
+
+## 🚀 Pruebas de Integración E2E y Automatización CI (Semana 13 · Avance de Etapa 4)
+
+### 1. Entorno Exclusivo de Pruebas (`.env.test`)
+Las pruebas E2E se ejecutan con `NODE_ENV=test` y utilizan una base de datos dedicada (`coursehub_test`), independiente de la base de desarrollo (`coursehub_db`). Copia la plantilla antes de ejecutar localmente:
+```bash
+cp .env.test.example .env.test
+```
+Entre cada prueba, `test/app.e2e-spec.ts` limpia las tablas con `TRUNCATE ... RESTART IDENTITY CASCADE`, asegurando que el conjunto sea **100 % repetible** y no dependa de datos manuales.
+
+### 2. Verificaciones Locales Completas
+```bash
+# 1. Análisis estático (lint)
+npm run lint
+
+# 2. Pruebas unitarias aisladas
+npm test
+
+# 3. Pruebas E2E contra PostgreSQL de pruebas (coursehub_test)
+npm run test:e2e
+
+# 4. Compilación de producción
+npm run build
+```
+
+### 3. Automatización en GitHub Actions (`.github/workflows/quality.yml`)
+En cada `push` y `pull_request`, GitHub Actions levanta un servicio limpio de PostgreSQL (`coursehub_test`) y ejecuta en orden:
+1. `npm ci` (instalación reproducible desde `package-lock.json`)
+2. `npm run lint`
+3. `npm test`
+4. `npm run test:e2e`
+5. `npm run build`
+
+
+
+
 

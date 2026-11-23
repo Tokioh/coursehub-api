@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from './jwt.strategy.js';
+import { UserRole } from '../../users/enums/user-role.enum.js';
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
@@ -31,12 +32,17 @@ describe('JwtStrategy', () => {
   });
 
   it('should validate payload and return authenticated user object', () => {
-    const payload = { sub: 123, email: 'student@example.com' };
+    const payload = {
+      sub: 123,
+      email: 'student@example.com',
+      role: UserRole.STUDENT,
+    };
     const result = strategy.validate(payload);
 
     expect(result).toEqual({
       id: 123,
       email: 'student@example.com',
+      role: UserRole.STUDENT,
     });
   });
 });

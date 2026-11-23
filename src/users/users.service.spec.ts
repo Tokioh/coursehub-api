@@ -1,12 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { UsersService } from './users.service.js';
 import { User } from './entities/user.entity.js';
+import { UserRole } from './enums/user-role.enum.js';
 
 describe('UsersService', () => {
   let service: UsersService;
   let repository: {
+    find: ReturnType<typeof vi.fn>;
     findOne: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
@@ -15,6 +17,7 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     repository = {
+      find: vi.fn(),
       findOne: vi.fn(),
       create: vi.fn(),
       save: vi.fn(),
@@ -51,6 +54,7 @@ describe('UsersService', () => {
         Promise.resolve({
           id: 1,
           email: entity.email,
+          role: entity.role,
           createdAt: new Date(),
         }),
       );
@@ -62,6 +66,7 @@ describe('UsersService', () => {
       });
       expect(result.id).toBe(1);
       expect(result.email).toBe('new.user@example.com');
+      expect(result.role).toBe(UserRole.STUDENT);
       expect(result).not.toHaveProperty('passwordHash');
     });
 
@@ -117,6 +122,31 @@ describe('UsersService', () => {
         email: 'test@example.com',
       });
       expect(result?.passwordHash).toBe('hash123');
+    });
+  });
+
+  describe('updateRole', () => {
+    it('should update user role when user exists', async () => {
+      const existing = {
+        id: 2,
+        email: 'teacher@example.com',
+        role: UserRole.STUDENT,
+        createdAt: new Date(),
+      };
+      repository.findOne.mockResolvedValue(existing);
+      repository.save.mockImplementation((entity) => Promise.resolve(entity));
+
+      const result = await service.updateRole(2, UserRole.TEACHER);
+
+      expect(result.role).toBe(UserRole.TEACHER);
+    });
+
+    it('should throw NotFoundException when user does not exist', async () => {
+      repository.findOne.mockResolvedValue(null);
+
+      await expect(service.updateRole(999, UserRole.ADMIN)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

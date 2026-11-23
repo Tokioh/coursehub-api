@@ -2,9 +2,12 @@
 workspace:
   id: fa9b2dbd-9f92-4943-864b-cf2554c70a3f
 
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
 cloudResources:
   collections:
     ../postman/collections/CourseHub API - Semana 5 (Demostración): 61098e72-39f0-4927-bee6-c461b1376762
+    ../postman/collections/CourseHub API - Semana 9 (Sesiones 17 y 18): 80f65672-20cf-4d48-8c8c-834b89d4b1bf
 
 # All resources in the `postman/` folder are automatically registered in Local View.
 # Point to additional files outside the `postman/` folder to register them individually. Example:
