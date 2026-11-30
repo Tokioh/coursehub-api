@@ -1,0 +1,558 @@
+{
+  "info": {
+    "name": "CourseHub API - Semana 14 (OpenAPI, Versionado v1 e Integración)",
+    "description": "Colección verificable con variables seguras (sin secretos ni tokens reales en el repositorio) para demostrar el flujo completo de Semana 14 contra /v1: verificación del contrato OpenAPI, registro, inicio de sesión, lectura pública, operación protegida y manejo de errores 401/403.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "apiVersion",
+      "value": "v1",
+      "type": "string"
+    },
+    {
+      "key": "userEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "teacherEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "teacherPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "teacherAccessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "courseId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Contrato OpenAPI",
+      "item": [
+        {
+          "name": "Obtener especificación OpenAPI (/docs-json)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const spec = pm.response.json();",
+                  "pm.test('Expone título CourseHub API y esquema Bearer JWT', () => {",
+                  "  pm.expect(spec.info.title).to.eql('CourseHub API');",
+                  "  pm.expect(spec.components.securitySchemes.bearer.scheme).to.eql('bearer');",
+                  "});",
+                  "pm.test('Documenta rutas versionadas /v1', () => {",
+                  "  pm.expect(spec.paths).to.have.property('/v1/auth/register');",
+                  "  pm.expect(spec.paths).to.have.property('/v1/auth/login');",
+                  "  pm.expect(spec.paths).to.have.property('/v1/courses');",
+                  "  pm.expect(spec.paths['/v1/courses'].post.responses).to.have.property('401');",
+                  "  pm.expect(spec.paths['/v1/courses'].post.responses).to.have.property('403');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/docs-json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "docs-json"
+              ]
+            },
+            "description": "Verifica que el contrato OpenAPI publicado coincide con las rutas versionadas /v1 y declara Bearer JWT junto con errores 401 y 403."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Registro e Inicio de Sesión (Flujo Principal)",
+      "item": [
+        {
+          "name": "Registrar usuario (POST /v1/auth/register)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 201 Created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Cumple UserResponseDto sin exponer passwordHash', () => {",
+                  "  pm.expect(body).to.have.property('id');",
+                  "  pm.expect(body).to.have.property('email');",
+                  "  pm.expect(body.role).to.eql('student');",
+                  "  pm.expect(body).to.not.have.property('passwordHash');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Registra un usuario usando variables locales {{userEmail}} y {{userPassword}} (sin guardar credenciales en el repositorio). Documentado en Swagger bajo Auth > POST /v1/auth/register."
+          }
+        },
+        {
+          "name": "Iniciar sesión (POST /v1/auth/login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Retorna accessToken y usuario seguro', () => {",
+                  "  pm.expect(body.accessToken).to.be.a('string').and.not.empty;",
+                  "  pm.expect(body.user).to.not.have.property('passwordHash');",
+                  "});",
+                  "if (body.accessToken) {",
+                  "  pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Inicia sesión y guarda el JWT temporal en la variable local {{accessToken}}. Documentado en Swagger bajo Auth > POST /v1/auth/login."
+          }
+        },
+        {
+          "name": "Consultar perfil autenticado (GET /v1/auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Retorna identidad mínima del token', () => {",
+                  "  pm.expect(body).to.have.property('id');",
+                  "  pm.expect(body).to.have.property('email');",
+                  "  pm.expect(body).to.have.property('role');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Ruta protegida con Bearer JWT. Documentada en Swagger bajo Auth > GET /v1/auth/me."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Lectura Pública de Recurso",
+      "item": [
+        {
+          "name": "Listar cursos paginados (GET /v1/courses)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Cumple PaginatedCoursesResponseDto', () => {",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "  pm.expect(body.meta).to.include.keys('total', 'page', 'limit', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/courses?page=1&limit=10&sortBy=id&order=ASC",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "courses"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "sortBy",
+                  "value": "id"
+                },
+                {
+                  "key": "order",
+                  "value": "ASC"
+                }
+              ]
+            },
+            "description": "Lectura pública de cursos con paginación y ordenamiento seguro. Documentada en Swagger bajo Courses > GET /v1/courses."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Operación Protegida y Errores de Autorización (401 / 403 / 201 / 200)",
+      "item": [
+        {
+          "name": "Crear curso sin token - Error 401 (POST /v1/courses)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 401 Unauthorized sin token', () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test('Cumple ErrorResponseDto sin detalles internos', () => {",
+                  "  pm.expect(body.statusCode).to.eql(401);",
+                  "  pm.expect(body.path).to.eql('/v1/courses');",
+                  "  pm.expect(body).to.have.property('timestamp');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Curso sin autenticación\",\n  \"level\": \"beginner\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "courses"
+              ]
+            },
+            "description": "Comprueba el error 401 documentado en Swagger para rutas protegidas con Bearer JWT."
+          }
+        },
+        {
+          "name": "Crear curso como student - Error 403 (POST /v1/courses)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 403 Forbidden para rol student', () => pm.response.to.have.status(403));",
+                  "const body = pm.response.json();",
+                  "pm.test('Cumple ErrorResponseDto', () => {",
+                  "  pm.expect(body.statusCode).to.eql(403);",
+                  "  pm.expect(body.path).to.eql('/v1/courses');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Intento con rol student\",\n  \"level\": \"beginner\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "courses"
+              ]
+            },
+            "description": "Verifica que un usuario autenticado con rol student recibe 403 Forbidden según lo documentado en Courses > POST /v1/courses."
+          }
+        },
+        {
+          "name": "Login Docente/Admin (POST /v1/auth/login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.accessToken) {",
+                  "  pm.collectionVariables.set('teacherAccessToken', body.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{teacherEmail}}\",\n  \"password\": \"{{teacherPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Inicia sesión con una cuenta de prueba con rol teacher o admin configurada localmente en {{teacherEmail}} / {{teacherPassword}}."
+          }
+        },
+        {
+          "name": "Crear curso protegido - 201 Created (POST /v1/courses)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 201 Created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('Cumple CourseResponseDto', () => {",
+                  "  pm.expect(body).to.have.property('id');",
+                  "  pm.expect(body.title).to.eql('Contrato OpenAPI con NestJS');",
+                  "  pm.expect(body.level).to.eql('intermediate');",
+                  "});",
+                  "if (body.id) {",
+                  "  pm.collectionVariables.set('courseId', String(body.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacherAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Contrato OpenAPI con NestJS\",\n  \"level\": \"intermediate\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "courses"
+              ]
+            },
+            "description": "Operación protegida de escritura que crea un curso y guarda {{courseId}} para la actualización posterior."
+          }
+        },
+        {
+          "name": "Actualizar curso propietario - 200 OK (PATCH /v1/courses/{{courseId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Actualiza los campos enviados', () => {",
+                  "  pm.expect(body.title).to.eql('Contrato OpenAPI y Versionado v1');",
+                  "  pm.expect(body.level).to.eql('advanced');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{teacherAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Contrato OpenAPI y Versionado v1\",\n  \"level\": \"advanced\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/courses/{{courseId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "{{apiVersion}}",
+                "courses",
+                "{{courseId}}"
+              ]
+            },
+            "description": "Actualiza el curso recién creado verificando Bearer JWT, rol permitido y propiedad del recurso."
+          }
+        }
+      ]
+    }
+  ]
+}

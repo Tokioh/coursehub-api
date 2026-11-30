@@ -1,8 +1,9 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HttpErrorFilter } from './common/filters/http-error.filter.js';
+import { setupSwagger } from './common/swagger/swagger.config.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -19,6 +20,11 @@ async function bootstrap() {
     credentials: true,
   });
 
+  app.enableVersioning({
+    type: VersioningType.URI,
+    defaultVersion: '1',
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -28,6 +34,10 @@ async function bootstrap() {
   );
 
   app.useGlobalFilters(new HttpErrorFilter());
+
+  if (config.getOrThrow<string>('NODE_ENV') !== 'production') {
+    setupSwagger(app);
+  }
 
   const port = config.getOrThrow<number>('PORT');
   await app.listen(port);

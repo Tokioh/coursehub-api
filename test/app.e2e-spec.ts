@@ -1,10 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import {
+  INestApplication,
+  ValidationPipe,
+  VersioningType,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
 import { HttpErrorFilter } from '../src/common/filters/http-error.filter.js';
+import { setupSwagger } from '../src/common/swagger/swagger.config.js';
 import { UserRole } from '../src/users/enums/user-role.enum.js';
 
 describe('CourseHub API (e2e)', () => {
@@ -17,7 +22,7 @@ describe('CourseHub API (e2e)', () => {
     role: UserRole = UserRole.STUDENT,
   ): Promise<{ accessToken: string; userId: number }> => {
     const registerRes = await request(app.getHttpServer())
-      .post('/auth/register')
+      .post('/v1/auth/register')
       .send({ email, password })
       .expect(201);
 
@@ -31,7 +36,7 @@ describe('CourseHub API (e2e)', () => {
     }
 
     const loginRes = await request(app.getHttpServer())
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ email, password })
       .expect(200);
 
@@ -47,6 +52,10 @@ describe('CourseHub API (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    app.enableVersioning({
+      type: VersioningType.URI,
+      defaultVersion: '1',
+    });
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -55,6 +64,7 @@ describe('CourseHub API (e2e)', () => {
       }),
     );
     app.useGlobalFilters(new HttpErrorFilter());
+    setupSwagger(app);
 
     await app.init();
     dataSource = app.get(DataSource);
@@ -77,9 +87,49 @@ describe('CourseHub API (e2e)', () => {
     }
   });
 
-  it('GET /courses (ruta pública) devuelve colección paginada sin requerir token', async () => {
+  it('GET /docs-json expone contrato OpenAPI alineado con rutas /v1, Bearer JWT y errores 401/403', async () => {
     const response = await request(app.getHttpServer())
-      .get('/courses')
+      .get('/docs-json')
+      .expect(200);
+
+    expect(response.body.info.title).toBe('CourseHub API');
+    expect(response.body.components.securitySchemes.bearer).toEqual(
+      expect.objectContaining({
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+      }),
+    );
+
+    const paths = response.body.paths as Record<string, Record<string, any>>;
+    expect(paths['/v1/auth/register']?.post).toBeDefined();
+    expect(paths['/v1/auth/login']?.post).toBeDefined();
+    expect(paths['/v1/auth/me']?.get?.security).toContainEqual({ bearer: [] });
+    expect(paths['/v1/auth/me']?.get?.responses?.['401']).toBeDefined();
+
+    expect(paths['/v1/courses']?.get).toBeDefined();
+    expect(paths['/v1/courses']?.post?.security).toContainEqual({ bearer: [] });
+    expect(paths['/v1/courses']?.post?.responses?.['401']).toBeDefined();
+    expect(paths['/v1/courses']?.post?.responses?.['403']).toBeDefined();
+
+    expect(paths['/v1/courses/{id}']?.patch?.security).toContainEqual({
+      bearer: [],
+    });
+    expect(paths['/v1/courses/{id}']?.patch?.responses?.['401']).toBeDefined();
+    expect(paths['/v1/courses/{id}']?.patch?.responses?.['403']).toBeDefined();
+
+    expect(paths['/v1/users']?.get?.security).toContainEqual({ bearer: [] });
+    expect(paths['/v1/users']?.get?.responses?.['401']).toBeDefined();
+    expect(paths['/v1/users']?.get?.responses?.['403']).toBeDefined();
+
+    const userSchema =
+      response.body.components.schemas.UserResponseDto?.properties ?? {};
+    expect(userSchema.passwordHash).toBeUndefined();
+  });
+
+  it('GET /v1/courses (ruta pública) devuelve colección paginada sin requerir token', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/v1/courses')
       .expect(200);
 
     expect(response.body).toEqual({
@@ -93,28 +143,28 @@ describe('CourseHub API (e2e)', () => {
     });
   });
 
-  it('GET /auth/me y POST /courses rechazan solicitudes sin token con 401 y formato uniforme', async () => {
+  it('GET /v1/auth/me y POST /v1/courses rechazan solicitudes sin token con 401 y formato uniforme', async () => {
     const meRes = await request(app.getHttpServer())
-      .get('/auth/me')
+      .get('/v1/auth/me')
       .expect(401);
 
     expect(meRes.body).toEqual(
       expect.objectContaining({
         statusCode: 401,
-        path: '/auth/me',
+        path: '/v1/auth/me',
         timestamp: expect.any(String),
       }),
     );
 
     const createRes = await request(app.getHttpServer())
-      .post('/courses')
+      .post('/v1/courses')
       .send({ title: 'Curso sin auth', level: 'beginner' })
       .expect(401);
 
     expect(createRes.body.statusCode).toBe(401);
   });
 
-  it('POST /auth/register crea cuenta con rol student y rechaza POST /courses con 403', async () => {
+  it('POST /v1/auth/register crea cuenta con rol student y rechaza POST /v1/courses con 403', async () => {
     const { accessToken } = await registerAndLogin(
       'student.e2e@uleam.edu.ec',
       'Password123',
@@ -122,7 +172,7 @@ describe('CourseHub API (e2e)', () => {
     );
 
     const meRes = await request(app.getHttpServer())
-      .get('/auth/me')
+      .get('/v1/auth/me')
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
@@ -134,7 +184,7 @@ describe('CourseHub API (e2e)', () => {
     );
 
     const forbiddenRes = await request(app.getHttpServer())
-      .post('/courses')
+      .post('/v1/courses')
       .set('Authorization', `Bearer ${accessToken}`)
       .send({ title: 'Intento estudiante', level: 'beginner' })
       .expect(403);
@@ -142,13 +192,13 @@ describe('CourseHub API (e2e)', () => {
     expect(forbiddenRes.body).toEqual(
       expect.objectContaining({
         statusCode: 403,
-        path: '/courses',
+        path: '/v1/courses',
         timestamp: expect.any(String),
       }),
     );
   });
 
-  it('POST y PATCH /courses/:id validan propiedad (200 propietario, 403 docente ajeno, 400 ID inválido, 404 inexistente)', async () => {
+  it('POST y PATCH /v1/courses/:id validan propiedad (200 propietario, 403 docente ajeno, 400 ID inválido, 404 inexistente)', async () => {
     const owner = await registerAndLogin(
       'owner.e2e@uleam.edu.ec',
       'Password123',
@@ -162,7 +212,7 @@ describe('CourseHub API (e2e)', () => {
 
     // Crear curso con docente propietario -> 201
     const createdRes = await request(app.getHttpServer())
-      .post('/courses')
+      .post('/v1/courses')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ title: 'NestJS E2E', level: 'beginner' })
       .expect(201);
@@ -172,7 +222,7 @@ describe('CourseHub API (e2e)', () => {
 
     // Propietario actualiza su curso -> 200
     const updatedRes = await request(app.getHttpServer())
-      .patch(`/courses/${courseId}`)
+      .patch(`/v1/courses/${courseId}`)
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ title: 'NestJS E2E Actualizado', level: 'intermediate' })
       .expect(200);
@@ -182,7 +232,7 @@ describe('CourseHub API (e2e)', () => {
 
     // Docente ajeno intenta actualizar el curso -> 403
     const forbiddenRes = await request(app.getHttpServer())
-      .patch(`/courses/${courseId}`)
+      .patch(`/v1/courses/${courseId}`)
       .set('Authorization', `Bearer ${otherTeacher.accessToken}`)
       .send({ title: 'Intento no autorizado' })
       .expect(403);
@@ -190,14 +240,14 @@ describe('CourseHub API (e2e)', () => {
     expect(forbiddenRes.body).toEqual(
       expect.objectContaining({
         statusCode: 403,
-        path: `/courses/${courseId}`,
+        path: `/v1/courses/${courseId}`,
         message: 'No tienes permiso para modificar este curso',
       }),
     );
 
     // ID inválido -> 400
     const badRequestRes = await request(app.getHttpServer())
-      .patch('/courses/abc')
+      .patch('/v1/courses/abc')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ title: 'ID inválido' })
       .expect(400);
@@ -205,13 +255,13 @@ describe('CourseHub API (e2e)', () => {
     expect(badRequestRes.body).toEqual(
       expect.objectContaining({
         statusCode: 400,
-        path: '/courses/abc',
+        path: '/v1/courses/abc',
       }),
     );
 
     // Recurso inexistente -> 404
     const notFoundRes = await request(app.getHttpServer())
-      .patch('/courses/9999')
+      .patch('/v1/courses/9999')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ title: 'Inexistente' })
       .expect(404);
@@ -219,7 +269,7 @@ describe('CourseHub API (e2e)', () => {
     expect(notFoundRes.body).toEqual(
       expect.objectContaining({
         statusCode: 404,
-        path: '/courses/9999',
+        path: '/v1/courses/9999',
         message: 'Course 9999 not found',
       }),
     );

@@ -515,6 +515,45 @@ En cada `push` y `pull_request`, GitHub Actions levanta un servicio limpio de Po
 4. `npm run test:e2e`
 5. `npm run build`
 
+---
+
+## 📄 Contrato OpenAPI, Versionado `v1` e Integración Verificable (Semana 14 · Avance de Etapa 4)
+
+### 1. Documentación Swagger / OpenAPI (`/docs`)
+- Configurada en `src/common/swagger/swagger.config.ts` e inicializada en `src/main.ts` **después** de activar el versionado URI para que el contrato coincida exactamente con las rutas reales (`/v1/...`).
+- Disponible únicamente fuera de producción (`NODE_ENV !== 'production'`):
+  - Interfaz interactiva Swagger UI: `http://localhost:3000/docs`
+  - Especificación OpenAPI JSON: `http://localhost:3000/docs-json`
+- Describe recursos (`Auth`, `Courses`, `Users`, `Students`, `Enrollments`), DTOs de entrada/consulta, esquemas de respuesta (sin exponer `passwordHash` ni detalles internos) y el contrato uniforme de errores (`ErrorResponseDto`).
+- Todas las rutas protegidas documentan autenticación **Bearer JWT** (`@ApiBearerAuth()`) y las respuestas de error `401 Unauthorized` y `403 Forbidden`.
+
+### 2. Política de Versionado Explícito (`/v1`)
+- La API utiliza **versionado por URI** (`VersioningType.URI`, versión por defecto `'1'` y `version: '1'` explícito en los controladores).
+- Todas las rutas públicas y protegidas se exponen bajo el prefijo `/v1` (por ejemplo: `POST /v1/auth/register`, `POST /v1/auth/login`, `GET /v1/auth/me`, `GET /v1/courses`, `POST /v1/courses`, `PATCH /v1/courses/:id`).
+- **Política de evolución:**
+  - Los cambios retrocompatibles (campos opcionales nuevos, nuevos endpoints o filtros opcionales) se incorporan dentro de `v1`.
+  - Los cambios incompatibles (eliminación/renombrado de campos, cambio de semántica o códigos de respuesta) requerirán introducir una nueva versión explícita (`/v2/...`) sin romper silenciosamente los consumidores de `v1`.
+
+### 3. Colección de Postman con Variables Seguras
+- Colección: `postman/CourseHub_API_Semana_14.postman_collection.json`
+- Plantilla de entorno segura: `postman/CourseHub_Local.postman_environment.example.json`
+- **Sin secretos en el repositorio:** variables como `accessToken`, `teacherAccessToken`, `userPassword` y `teacherPassword` permanecen vacías en los archivos versionados y se completan únicamente en el entorno local de Postman.
+
+### 4. Secuencia de Demostración Local
+1. Instalar dependencias y levantar la API en desarrollo:
+   ```bash
+   npm install
+   npm run start:dev
+   ```
+2. Abrir `http://localhost:3000/docs` y verificar que las rutas muestran el prefijo `/v1/`, el esquema Bearer JWT y las respuestas `400`, `401`, `403`, `404` y `409`.
+3. Importar en Postman la colección `postman/CourseHub_API_Semana_14.postman_collection.json` y la plantilla `postman/CourseHub_Local.postman_environment.example.json` (configurando tus credenciales locales en memoria).
+4. Ejecutar en orden las carpetas de la colección:
+   - **0. Contrato OpenAPI:** valida `GET /docs-json`.
+   - **1. Registro e Inicio de Sesión:** `POST /v1/auth/register` (`201`), `POST /v1/auth/login` (`200`, guarda `{{accessToken}}`) y `GET /v1/auth/me` (`200`).
+   - **2. Lectura Pública de Recurso:** `GET /v1/courses` (`200`).
+   - **3. Operación Protegida y Autorización:** verifica `401` sin token, `403` con rol `student`, `201` al crear curso con rol `teacher`/`admin` y `200` al actualizarlo como propietario.
+
+
 
 
 
