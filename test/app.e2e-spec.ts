@@ -1,3 +1,4 @@
+import type { AddressInfo } from 'node:net';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   INestApplication,
@@ -7,14 +8,22 @@ import {
 import { DataSource } from 'typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { io as createSocketClient, type Socket } from 'socket.io-client';
 import { AppModule } from '../src/app.module.js';
 import { HttpErrorFilter } from '../src/common/filters/http-error.filter.js';
 import { setupSwagger } from '../src/common/swagger/swagger.config.js';
+import {
+  COURSE_CREATED_EVENT,
+  COURSES_WS_NAMESPACE,
+  type CourseCreatedEventPayload,
+} from '../src/courses/gateways/courses.gateway.js';
 import { UserRole } from '../src/users/enums/user-role.enum.js';
 
 describe('CourseHub API (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
+  let wsBaseUrl: string;
+  const openSockets: Socket[] = [];
 
   const registerAndLogin = async (
     email: string,
@@ -66,7 +75,9 @@ describe('CourseHub API (e2e)', () => {
     app.useGlobalFilters(new HttpErrorFilter());
     setupSwagger(app);
 
-    await app.init();
+    await app.listen(0, '127.0.0.1');
+    const address = app.getHttpServer().address() as AddressInfo;
+    wsBaseUrl = `http://127.0.0.1:${address.port}${COURSES_WS_NAMESPACE}`;
     dataSource = app.get(DataSource);
   });
 
@@ -74,6 +85,12 @@ describe('CourseHub API (e2e)', () => {
     await dataSource.query(
       'TRUNCATE TABLE enrollments, courses, students, users RESTART IDENTITY CASCADE',
     );
+  });
+
+  afterEach(() => {
+    while (openSockets.length > 0) {
+      openSockets.pop()?.disconnect();
+    }
   });
 
   afterAll(async () => {
@@ -273,5 +290,93 @@ describe('CourseHub API (e2e)', () => {
         message: 'Course 9999 not found',
       }),
     );
+  });
+
+  it('GET /v1/health responde 200 con estado ok y conectividad a PostgreSQL', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/v1/health')
+      .expect(200);
+
+    expect(response.body).toEqual({
+      status: 'ok',
+      database: 'up',
+      timestamp: expect.any(String),
+    });
+  });
+
+  it('WebSocket /courses rechaza sin JWT y emite course.created en tiempo real a clientes autenticados', async () => {
+    // 1. Conexión sin token -> rechazada con auth_error
+    const unauthenticatedClient = createSocketClient(wsBaseUrl, {
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    openSockets.push(unauthenticatedClient);
+
+    const authError = await new Promise<{ message: string }>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timeout esperando auth_error en WS')),
+        5000,
+      );
+      unauthenticatedClient.on('auth_error', (payload: { message: string }) => {
+        clearTimeout(timeout);
+        resolve(payload);
+      });
+    });
+
+    expect(authError.message).toContain('Token Bearer');
+
+    // 2. Conexión autenticada recibe course.created cuando se ejecuta POST /v1/courses
+    const teacher = await registerAndLogin(
+      'teacher.ws.e2e@uleam.edu.ec',
+      'Password123',
+      UserRole.TEACHER,
+    );
+
+    const authenticatedClient = createSocketClient(wsBaseUrl, {
+      transports: ['websocket'],
+      reconnection: false,
+      auth: { token: teacher.accessToken },
+    });
+    openSockets.push(authenticatedClient);
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timeout esperando evento connected en WS')),
+        5000,
+      );
+      authenticatedClient.on('connected', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+
+    const eventPromise = new Promise<CourseCreatedEventPayload>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timeout esperando evento course.created en WS')),
+        5000,
+      );
+      authenticatedClient.on(
+        COURSE_CREATED_EVENT,
+        (payload: CourseCreatedEventPayload) => {
+          clearTimeout(timeout);
+          resolve(payload);
+        },
+      );
+    });
+
+    const createdRes = await request(app.getHttpServer())
+      .post('/v1/courses')
+      .set('Authorization', `Bearer ${teacher.accessToken}`)
+      .send({ title: 'WebSockets en NestJS', level: 'intermediate' })
+      .expect(201);
+
+    const received = await eventPromise;
+    expect(received).toEqual({
+      id: createdRes.body.id,
+      title: 'WebSockets en NestJS',
+      level: 'intermediate',
+      createdByUserId: teacher.userId,
+      timestamp: expect.any(String),
+    });
   });
 });

@@ -13,6 +13,8 @@ import { StudentsModule } from './students/students.module.js';
 import { EnrollmentsModule } from './enrollments/enrollments.module.js';
 import { UsersModule } from './users/users.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { HealthModule } from './health/health.module.js';
+import { InitialSchema1740000000000 } from './database/migrations/1740000000000-InitialSchema.js';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger.middleware.js';
 
 @Module({
@@ -34,29 +36,38 @@ import { RequestLoggerMiddleware } from './common/middleware/request-logger.midd
         JWT_SECRET: Joi.string().min(32).required(),
         JWT_EXPIRES_IN: Joi.string().default('15m'),
         CORS_ORIGINS: Joi.string().default('http://localhost:5173'),
+        THROTTLE_TTL_MS: Joi.number().integer().min(1000).default(60_000),
+        THROTTLE_LIMIT: Joi.number().integer().min(1).default(20),
       }),
     }),
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60_000,
-        limit: 20,
-      },
-    ]),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => [
+        {
+          ttl: config.getOrThrow<number>('THROTTLE_TTL_MS'),
+          limit: config.getOrThrow<number>('THROTTLE_LIMIT'),
+        },
+      ],
+    }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres',
-        host: config.getOrThrow<string>('DB_HOST'),
-        port: config.getOrThrow<number>('DB_PORT'),
-        username: config.getOrThrow<string>('DB_USER'),
-        password: config.getOrThrow<string>('DB_PASSWORD'),
-        database: config.getOrThrow<string>('DB_NAME'),
-        autoLoadEntities: true,
-        synchronize: ['development', 'test'].includes(
-          config.getOrThrow<string>('NODE_ENV'),
-        ),
-      }),
+      useFactory: (config: ConfigService) => {
+        const nodeEnv = config.getOrThrow<string>('NODE_ENV');
+        return {
+          type: 'postgres',
+          host: config.getOrThrow<string>('DB_HOST'),
+          port: config.getOrThrow<number>('DB_PORT'),
+          username: config.getOrThrow<string>('DB_USER'),
+          password: config.getOrThrow<string>('DB_PASSWORD'),
+          database: config.getOrThrow<string>('DB_NAME'),
+          autoLoadEntities: true,
+          synchronize: ['development', 'test'].includes(nodeEnv),
+          migrations: [InitialSchema1740000000000],
+          migrationsRun: nodeEnv === 'production',
+        };
+      },
     }),
+    HealthModule,
     CoursesModule,
     StudentsModule,
     EnrollmentsModule,

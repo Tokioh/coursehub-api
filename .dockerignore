@@ -1,0 +1,26 @@
+# Dependencies and build output
+node_modules
+dist
+build
+coverage
+*.tsbuildinfo
+
+# Environment and secrets (never copy into the image)
+.env
+.env.*
+
+# Version control and tooling
+.git
+.gitignore
+.github
+.vscode
+.idea
+.postman
+postman
+docs
+scripts
+test
+README.md
+bun.lock
+*.log
+.DS_Store

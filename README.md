@@ -553,6 +553,87 @@ En cada `push` y `pull_request`, GitHub Actions levanta un servicio limpio de Po
    - **2. Lectura Pública de Recurso:** `GET /v1/courses` (`200`).
    - **3. Operación Protegida y Autorización:** verifica `401` sin token, `403` con rol `student`, `201` al crear curso con rol `teacher`/`admin` y `200` al actualizarlo como propietario.
 
+---
+
+## 🐳 Producción Reproducible, Carga Básica y Extensión WebSocket (Semana 15 · Avance de Etapa 4)
+
+### 1. Imagen Docker Multietapa y Preparación de Producción
+- **`Dockerfile` multietapa:**
+  - Etapa `build` (`node:22`): instala dependencias con `npm ci` y compila TypeScript a `dist/` mediante `npm run build`.
+  - Etapa `runtime` (`node:22-slim`): establece `NODE_ENV=production`, instala únicamente dependencias de producción (`npm ci --omit=dev`), copia solo `dist/`, ejecuta bajo usuario no privilegiado (`USER node`) e incluye `HEALTHCHECK` contra `GET /v1/health`.
+- **`.dockerignore`:** excluye `node_modules`, `dist`, `.git`, `.env*`, `coverage`, `postman` y `test` para evitar incluir secretos o artefactos innecesarios en la imagen.
+- **Esquema en producción con migraciones de TypeORM:** en `NODE_ENV=production`, `synchronize` permanece en `false` y TypeORM ejecuta automáticamente la migración idempotente `src/database/migrations/1740000000000-InitialSchema.ts` (`migrationsRun: true`), garantizando arranque limpio sobre una base PostgreSQL nueva.
+- **Ruta de salud (`GET /v1/health`):** implementada en `src/health/health.controller.ts` (exenta de rate limiting con `@SkipThrottle()`), verifica conectividad con PostgreSQL (`SELECT 1`) y responde `200 OK` (`{ status: "ok", database: "up", timestamp }`) o `503 Service Unavailable` sin exponer detalles internos.
+
+### 2. Variables de Entorno Externas (Sin Secretos en el Repositorio)
+Todas las variables son validadas al arranque mediante `Joi` en `src/app.module.ts`. Nunca se incluyen valores reales en `Dockerfile`, `docker-compose.yml` ni en el repositorio (`.env`, `.env.test` y `.env.docker` están ignorados en `.gitignore`).
+
+| Variable | Requerida | Valor por defecto | Descripción |
+| :--- | :---: | :--- | :--- |
+| `NODE_ENV` | No | `development` | Entorno de ejecución (`development`, `test`, `production`) |
+| `PORT` | No | `3000` | Puerto HTTP de la API |
+| `DB_HOST` | Sí | — | Host de PostgreSQL (`localhost` en local, `db` en Docker Compose) |
+| `DB_PORT` | No | `5432` | Puerto de PostgreSQL |
+| `DB_NAME` | Sí | — | Nombre de la base de datos |
+| `DB_USER` | Sí | — | Usuario de PostgreSQL |
+| `DB_PASSWORD` | Sí | — | Contraseña de PostgreSQL (inyectada externamente) |
+| `JWT_SECRET` | Sí | — | Secreto de firma JWT (mínimo 32 caracteres, inyectado externamente) |
+| `JWT_EXPIRES_IN` | No | `15m` | Tiempo de expiración del token Bearer |
+| `CORS_ORIGINS` | No | `http://localhost:5173` | Lista de orígenes permitidos separados por coma (sin comodín `*`) |
+| `THROTTLE_TTL_MS` | No | `60000` | Ventana de rate limiting global en milisegundos |
+| `THROTTLE_LIMIT` | No | `20` | Máximo de solicitudes globales por ventana |
+
+### 3. Guía Reproducible con Docker y Docker Compose
+```bash
+# 1. Crear archivo externo de configuración desde la plantilla (sin secretos reales en Git)
+cp .env.docker.example .env.docker
+# Edita .env.docker y define DB_PASSWORD y JWT_SECRET (>= 32 caracteres)
+
+# 2. (Opcional) Construir únicamente la imagen Docker multietapa
+docker build -t coursehub-api:v1 .
+
+# 3. Levantar PostgreSQL 16 + CourseHub API en modo producción
+docker compose --env-file .env.docker up --build -d
+
+# 4. Comprobar salud del servicio y flujo principal
+curl -i http://localhost:3000/v1/health
+curl -i http://localhost:3000/v1/courses
+curl -i -X POST http://localhost:3000/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "demo.docker@uleam.edu.ec", "password": "PasswordSeguro123"}'
+
+# 5. Detener y limpiar contenedores (agrega -v para borrar también el volumen de datos)
+docker compose --env-file .env.docker down
+```
+
+### 4. Prueba de Carga Básica y Observaciones
+- Script reproducible sin dependencias externas: `scripts/load-test.mjs` (ejecutable con `npm run load:test`, restringido por seguridad a hosts locales salvo `ALLOW_EXTERNAL=true` en entorno autorizado).
+- Reporte completo con hipótesis, métricas (`p50`, `p95`, `p99`, RPS, distribución `200`/`429`) y conclusiones en **`docs/load-test-report.md`**.
+- **Hallazgo clave:** Con `THROTTLE_LIMIT=20` por defecto, la API permite exactamente 20 respuestas `200 OK` y bloquea el excedente con `429 Too Many Requests` sin errores `5xx`. En ensayo controlado (`THROTTLE_LIMIT=10000`, 5 trabajadores, 5 s), la ruta protegida `GET /v1/auth/me` reflejó el costo esperado de validar la firma JWT frente a `GET /v1/courses`. Esta prueba básica mide comportamiento local observado y **no certifica escalabilidad en producción**.
+
+### 5. Extensión Tecnológica Mínima: WebSocket (`/courses`)
+- **Opción elegida (única):** **WebSocket con Socket.IO** (`@nestjs/websockets` + `@nestjs/platform-socket.io`), implementado en `src/courses/gateways/courses.gateway.ts`.
+- **Alcance deliberadamente acotado:**
+  - Expone un único namespace (`/courses`) de solo lectura para notificaciones en tiempo real.
+  - Emite un único evento (`course.created`) con payload mínimo `{ id, title, level, createdByUserId, timestamp }` cada vez que `CoursesService.create()` persiste un curso creado mediante `POST /v1/courses`.
+  - **Protección JWT en el handshake:** reutiliza `JwtService` de `AuthModule` para verificar el token enviado en `handshake.auth.token` o en el encabezado `Authorization: Bearer <token>`. Si falta o es inválido, emite `auth_error` y desconecta inmediatamente al cliente (`client.disconnect(true)`).
+  - **Justificación técnica del límite:** todas las operaciones de escritura, validación de DTOs, autorización RBAC, rate limiting y contrato OpenAPI permanecen centralizadas en la API REST (`/v1`). El WebSocket resuelve únicamente la entrega inmediata de notificaciones sin duplicar reglas de negocio ni introducir complejidad de clúster/brokers.
+- **Pruebas y evidencia automatizada:**
+  - Pruebas unitarias: `src/courses/gateways/courses.gateway.spec.ts` y `src/courses/courses.service.spec.ts`.
+  - Prueba de integración real con `socket.io-client`: `src/courses/gateways/courses.gateway.integration.spec.ts` (verifica rechazo sin JWT y entrega real de `course.created` a cliente autenticado).
+  - Prueba E2E completa (REST + PostgreSQL + WebSocket): `test/app.e2e-spec.ts`.
+- **Demostración manual en vivo:**
+  ```bash
+  # Terminal 1: Suscribirse al canal /courses con un token JWT válido obtenido en POST /v1/auth/login
+  ACCESS_TOKEN="<TU_ACCESS_TOKEN>" npm run ws:demo
+
+  # Terminal 2: Crear un curso con rol teacher o admin y observar el evento course.created en Terminal 1
+  curl -i -X POST http://localhost:3000/v1/courses \
+    -H "Authorization: Bearer <TEACHER_ACCESS_TOKEN>" \
+    -H "Content-Type: application/json" \
+    -d '{"title": "Taller Tiempo Real", "level": "intermediate"}'
+  ```
+
 
 
 

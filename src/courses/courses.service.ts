@@ -1,16 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import { Course } from './entities/course.entity.js';
 import { CoursesQueryDto } from './dto/courses-query.dto.js';
 import { PaginatedResponse } from '../common/interfaces/paginated-response.interface.js';
+import { CoursesGateway } from './gateways/courses.gateway.js';
 
 @Injectable()
 export class CoursesService {
   constructor(
     @InjectRepository(Course)
     private readonly coursesRepository: Repository<Course>,
+    @Optional()
+    private readonly coursesGateway?: CoursesGateway,
   ) {}
 
   async findAll(query?: CoursesQueryDto): Promise<PaginatedResponse<Course>> {
@@ -45,12 +48,14 @@ export class CoursesService {
     return course;
   }
 
-  create(dto: CreateCourseDto, createdByUserId?: number) {
+  async create(dto: CreateCourseDto, createdByUserId?: number) {
     const course = this.coursesRepository.create({
       ...dto,
       createdByUserId: createdByUserId ?? null,
     });
-    return this.coursesRepository.save(course);
+    const saved = await this.coursesRepository.save(course);
+    this.coursesGateway?.emitCourseCreated(saved);
+    return saved;
   }
 
   async remove(id: number | string) {
